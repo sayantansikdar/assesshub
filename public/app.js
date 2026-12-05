@@ -38,13 +38,18 @@ const auth = {
   set token(value) { try { value ? localStorage.setItem('ah:token', value) : localStorage.removeItem('ah:token'); } catch {} },
 };
 
-async function request(path, { method = 'GET', body } = {}) {
+async function request(path, { method = 'GET', body, timeoutMs } = {}) {
   const headers = {};
   if (auth.token) headers.Authorization = `Bearer ${auth.token}`;
   if (method !== 'GET') headers['Content-Type'] = 'application/json';
   let res;
   try {
-    res = await fetch(`${API_BASE}/api${path}`, { method, headers, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}) });
+    res = await fetch(`${API_BASE}/api${path}`, {
+      method,
+      headers,
+      body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+      signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined,
+    });
   } catch {
     const err = new Error('Cannot reach the server. Check your connection and try again.');
     err.network = true;
@@ -1557,22 +1562,30 @@ async function viewAdminAttempt(id) {
 
 (async function boot() {
   // A free-tier API host can take ~a minute to wake up; say so instead of a blank spinner.
-  const slow = setTimeout(() => {
-    app.innerHTML = '<div class="boot"><div style="display:grid;gap:12px;justify-items:center;text-align:center;padding:20px"><div class="spinner"></div><p class="muted">Waking up the server. This can take up to a minute on the first visit.</p></div></div>';
-  }, 3000);
-  for (let attempt = 0; ; attempt++) {
+  // Each try is capped so a hung connection can't stall the page; the first
+  // request already triggers the wake-up, later ones just wait for it.
+  const screen = (body) => { app.innerHTML = `<div class="boot"><div style="display:grid;gap:12px;justify-items:center;text-align:center;padding:20px;max-width:440px">${body}</div></div>`; };
+  const slow = setTimeout(() => screen('<div class="spinner"></div><p class="muted">Waking up the server. This can take up to a minute on the first visit.</p>'), 3000);
+  const giveUpAt = Date.now() + 150_000;
+  let reached = false;
+  while (!reached) {
     try {
-      const r = await api('/me');
+      const r = await api('/me', { timeoutMs: 20_000 });
       state.me = r.user;
       state.languages = r.languages;
       state.demoAdmin = r.demo_admin;
-      break;
+      reached = true;
     } catch (err) {
-      if (!err.network || attempt >= 20) { toast(err.message, 'error'); break; }
-      await new Promise((resolve) => setTimeout(resolve, 3000));
+      if (!err.network) { toast(err.message, 'error'); break; }
+      if (Date.now() > giveUpAt) break;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
     }
   }
   clearTimeout(slow);
+  if (!reached && !state.me) {
+    screen(`<h2>Can't reach the server</h2><p class="muted">The API at <code>${esc(API_BASE || location.origin)}</code> isn't responding. Try again in a minute.</p><button class="btn btn-primary" onclick="location.reload()">Try again</button>`);
+    return;
+  }
   window.addEventListener('hashchange', route);
   route();
 })();

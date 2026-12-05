@@ -22,8 +22,11 @@ jobs:
       - name: Point the frontend at the API
         env:
           # Set the API_URL repository variable to override (e.g. if Render adds a name suffix).
-          API_URL: ${{ vars.API_URL || 'https://assesshub.onrender.com' }}
+          API_URL: ${{ vars.API_URL || 'https://assesshub-gpfx.onrender.com' }}
         run: printf "window.ASSESSHUB_API = '%s';\n" "$API_URL" > public/config.js
+      # Pages caches files for 10 minutes; versioned URLs make each deploy load fresh assets.
+      - name: Version asset URLs
+        run: sed -i -E "s/(href|src)=\"(styles\.css|config\.js|app\.js)\"/\1=\"\2?v=${GITHUB_SHA::8}\"/g" public/index.html
       - uses: actions/upload-pages-artifact@v4
         with:
           path: public
