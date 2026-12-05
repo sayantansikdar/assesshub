@@ -18,3 +18,6 @@ services:
       # (see the service's Environment tab on Render).
       - key: ADMIN_PASSWORD
         generateValue: true
+      # Password for the candidate account (sayantan.sikdar.pg25@nsut.ac.in).
+      - key: CANDIDATE_PASSWORD
+        generateValue: true

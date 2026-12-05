@@ -233,11 +233,10 @@ function viewAuth(mode) {
           <p class="form-error" role="alert"></p>
           <button class="btn btn-primary btn-lg btn-block" type="submit">${login ? 'Sign in' : 'Create account'}</button>
           <p class="muted small" style="text-align:center">${login ? `New here? <a href="#/register">Create an account</a>` : `Already registered? <a href="#/login">Sign in</a>`}</p>
-          ${login ? `
+          ${login && state.demoAdmin ? `
             <div class="demo-box">
-              <div><strong>Demo accounts</strong></div>
-              <div>Candidate: <button type="button" data-demo="student@assesshub.dev:student123">student@assesshub.dev</button> / student123</div>
-              ${state.demoAdmin ? '<div>Admin: <button type="button" data-demo="admin@assesshub.dev:admin123">admin@assesshub.dev</button> / admin123</div>' : ''}
+              <div><strong>Local development</strong></div>
+              <div>Admin: <button type="button" data-demo="admin@assesshub.dev:admin123">admin@assesshub.dev</button> / admin123</div>
             </div>` : ''}
         </form>
       </section>
@@ -452,6 +451,16 @@ function createTextarea(host, value) {
 
 let R = null; // runner state
 
+// Repeating, rotated candidate email over the test area, so screenshots and
+// photos of the screen identify who took them.
+function watermark(text) {
+  const t = String(text).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='360' height='200'>`
+    + `<text x='180' y='100' text-anchor='middle' dominant-baseline='middle' transform='rotate(-24 180 100)' `
+    + `font-family='Inter, Arial, sans-serif' font-size='15' font-weight='600' fill='#6b7280' fill-opacity='0.16'>${t}</text></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+
 async function viewRunner(id) {
   const data = await api(`/attempts/${id}`);
   if (data.status !== 'in_progress') return go(`#/result/${id}`);
@@ -504,6 +513,7 @@ async function viewRunner(id) {
       <div class="runbody">
         <main class="qpane" id="qpane"></main>
         <aside class="palette" id="palette"></aside>
+        <div class="watermark" aria-hidden="true"></div>
       </div>
     </div>
     <div class="fs-overlay" id="fsOverlay" hidden>
@@ -516,6 +526,7 @@ async function viewRunner(id) {
       </div>
     </div>`;
 
+  $('.watermark').style.backgroundImage = watermark(state.me.email);
   $('#submitTest').addEventListener('click', confirmSubmit);
   $('#palToggle').addEventListener('click', () => $('#runner').classList.toggle('pal-open'));
   $('#fsBtn').addEventListener('click', () => document.documentElement.requestFullscreen().catch(() => toast('Your browser blocked full screen. Try again.', 'error')));

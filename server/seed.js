@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { db, tx } from './db.js';
 import { hashPassword } from './auth.js';
 import { aiInternTest } from './questions/ai-intern.js';
@@ -314,19 +315,37 @@ function seedDemoTests() {
   if (added.length) console.log(`Added demo tests: ${added.join(', ')}`);
 }
 
-export function seedIfEmpty() {
-  const { n } = db.prepare('SELECT COUNT(*) AS n FROM users').get();
-  if (n === 0) {
-    const adminEmail = process.env.ADMIN_EMAIL || 'admin@assesshub.dev';
-    const adminPassword = process.env.ADMIN_PASSWORD || 'admin123';
-    const now = Date.now();
-    tx(() => {
-      const addUser = db.prepare('INSERT INTO users (name, email, college, password, role, created_at) VALUES (?, ?, ?, ?, ?, ?)');
-      addUser.run('Placement Admin', adminEmail, null, hashPassword(adminPassword), 'admin', now);
-      addUser.run('Demo Student', 'student@assesshub.dev', 'Demo Institute of Technology', hashPassword('student123'), 'student', now);
-    });
-    const shownPassword = process.env.ADMIN_PASSWORD ? '(ADMIN_PASSWORD)' : adminPassword;
-    console.log(`Seeded demo users. Admin: ${adminEmail} / ${shownPassword}  Student: student@assesshub.dev / student123`);
+// The candidate account. Its password comes from CANDIDATE_PASSWORD (generated
+// by Render); without it a random one is created and printed once.
+const candidate = () => ({
+  name: process.env.CANDIDATE_NAME || 'Sayantan Sikdar',
+  email: (process.env.CANDIDATE_EMAIL || 'sayantan.sikdar.pg25@nsut.ac.in').toLowerCase(),
+  college: process.env.CANDIDATE_COLLEGE || 'Netaji Subhas University of Technology',
+});
+
+function seedUsers() {
+  const addUser = db.prepare('INSERT INTO users (name, email, college, password, role, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+  const exists = (email) => db.prepare('SELECT 1 FROM users WHERE email = ?').get(email);
+
+  if (!db.prepare("SELECT 1 FROM users WHERE role = 'admin'").get()) {
+    const email = process.env.ADMIN_EMAIL || 'admin@assesshub.dev';
+    const password = process.env.ADMIN_PASSWORD || 'admin123';
+    addUser.run('Placement Admin', email, null, hashPassword(password), 'admin', Date.now());
+    console.log(`Created admin ${email} / ${process.env.ADMIN_PASSWORD ? '(ADMIN_PASSWORD)' : password}`);
   }
+
+  // The old shared demo candidate is retired (its attempts go with it).
+  db.prepare("DELETE FROM users WHERE email = 'student@assesshub.dev'").run();
+
+  const c = candidate();
+  if (!exists(c.email)) {
+    const password = process.env.CANDIDATE_PASSWORD || crypto.randomBytes(9).toString('base64url');
+    addUser.run(c.name, c.email, c.college, hashPassword(password), 'student', Date.now());
+    console.log(`Created candidate ${c.email} / ${process.env.CANDIDATE_PASSWORD ? '(CANDIDATE_PASSWORD)' : password}`);
+  }
+}
+
+export function seedIfEmpty() {
+  tx(seedUsers);
   seedDemoTests();
 }
