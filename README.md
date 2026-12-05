@@ -24,9 +24,10 @@ Other candidates register from the sign-in page. `CANDIDATE_NAME`, `CANDIDATE_EM
 - Dashboard of open tests, with instructions and a consent step before starting
 - Sectioned test runner: section tabs, question palette (not visited / not answered / answered / marked for review), mark-for-review, clear response
 - Server-side timer: it keeps running if the tab closes and the test is auto-submitted when time is up
-- Coding problems in a Monaco editor with Python, JavaScript, C++17 and Java. **Run code** checks the sample cases or custom input; **Submit code** scores against hidden test cases. Partial marks are proportional to the cases passed.
+- Coding problems in a Monaco editor with Python, JavaScript, C++17 and Java. **Run Code** runs sample 1 or custom input, **Run Tests** checks all samples, and **Submit & Continue Coding** scores against hidden test cases and saves the code under **Previous Versions**. Partial marks are proportional to the cases passed.
 - Answers and code autosave, and the test resumes after a reload
-- Proctoring: a webcam check before the test and a live self-view during it (shown locally, never recorded or uploaded), full-screen enforcement, and camera-off, tab, window and full-screen-exit detection, with auto-submit after N violations. Copy and right-click are blocked outside the editor, and the candidate's email is watermarked across the test area.
+- Session flow modelled on campus assessment platforms: a welcome/instructions page with test structure and an agreement checkbox, a camera check, an entire-screen share step, then the test in full screen and a "Thanks for attending" page.
+- Proctoring: webcam and entire-screen sharing must stay on (both checked in the browser only, never recorded or uploaded), full-screen enforcement, and camera-off, screen-share-stopped, tab, window and full-screen-exit detection, with auto-submit after N violations. Copy and right-click are blocked outside the editor, and the candidate's email is watermarked across the test area.
 - Result report with score, section breakdown, and answer review with explanations
 
 **Admins**

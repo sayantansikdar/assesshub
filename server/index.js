@@ -412,8 +412,13 @@ app.post('/api/attempts/:id/evaluate', requireUser, async (req, res) => {
   updateAnswer(a.id, q.id, (ans) => { ans.lang = lang; ans.codes = { ...ans.codes, [lang]: code }; });
 
   const ev = await oneAtATime(req.user.id, () => evaluateCode(q, lang, code));
-  updateAnswer(a.id, q.id, (ans) => { ans.eval = ev; });
-  res.json({ eval: ev, score: round2(q.marks * (ev.total ? ev.passed / ev.total : 0)), marks: q.marks });
+  let versions = [];
+  updateAnswer(a.id, q.id, (ans) => {
+    ans.eval = ev;
+    // "Previous Versions": the last 10 submitted versions, newest first.
+    ans.versions = versions = [{ lang, code, at: ev.at, passed: ev.passed, total: ev.total }, ...(ans.versions || [])].slice(0, 10);
+  });
+  res.json({ eval: ev, score: round2(q.marks * (ev.total ? ev.passed / ev.total : 0)), marks: q.marks, versions });
 });
 
 app.post('/api/attempts/:id/violation', requireUser, (req, res) => {

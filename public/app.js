@@ -138,6 +138,7 @@ const routes = [
   [/^#\/test\/(\d+)$/, viewInstructions],
   [/^#\/attempt\/(\d+)$/, viewRunner],
   [/^#\/result\/(\d+)$/, viewResult],
+  [/^#\/submitted\/(\d+)$/, viewSubmitted],
   [/^#\/admin$/, viewAdmin, true],
   [/^#\/admin\/test\/(\d+)$/, viewAdminTest, true],
   [/^#\/admin\/test\/(\d+)\/results$/, viewAdminResults, true],
@@ -301,108 +302,209 @@ async function viewDashboard() {
   bindShell();
 }
 
+// ---- assessment session: shared chrome and rules
+
+function sessionTop(center = '') {
+  return `
+    <header class="hp-top">
+      <div class="hp-brand"><span class="logo">A</span>AssessHub</div>
+      <div class="hp-top-center">${center}</div>
+      <div class="hp-user">${esc(state.me.name)}</div>
+    </header>`;
+}
+
+// t: { duration_min, negative_mark, proctoring, max_violations, hasCoding }
+function rulesHTML(t) {
+  const langs = state.languages.map((l) => l.label).join(', ');
+  return `
+    <ol class="rules">
+      <li>The test lasts <b>${t.duration_min} minutes</b>. The timer keeps running even if the window closes, and the test is submitted automatically when time runs out.</li>
+      <li>Move between questions with the numbers on the left or with <b>Previous Question</b> / <b>Next Question</b>. Click the ☆ next to a question number to mark it for review.</li>
+      <li>Multiple-choice questions carry the marks shown in the question header.${t.negative_mark ? ` Each wrong answer deducts <b>${fmt(t.negative_mark)}</b> mark(s); unanswered questions score zero.` : ' There is no negative marking.'}</li>
+      ${t.hasCoding ? `<li>For coding questions, <b>Run Code</b> runs your program on the first sample input (or your own input when <b>Test against custom input</b> is ticked). <b>Run Tests</b> checks all sample cases. <b>Submit &amp; Continue Coding</b> evaluates your code against the hidden test cases and saves it under <b>Previous Versions</b>; marks are proportional to the hidden cases passed. Your latest code is graded when the test ends. Languages: ${esc(langs)}.</li>` : ''}
+      <li>Your answers are saved automatically. Click <b>End Test</b> when you are done.</li>
+      ${t.proctoring ? `<li>This test is <b>proctored</b>. Keep your webcam on and your <b>entire screen shared</b> throughout, and stay in full-screen mode. Turning off the camera, stopping screen sharing, leaving full screen, or switching tabs or windows is recorded as a violation.${t.max_violations ? ` After <b>${t.max_violations}</b> violation(s) your test is submitted automatically.` : ''} The camera and screen are only checked in your browser; nothing is recorded or uploaded.</li>` : ''}
+    </ol>`;
+}
+
+function structureTable(sections) {
+  return `
+    <table class="hp-table">
+      <thead><tr><th>Groups</th><th>Type of Questions</th><th>No. of Questions</th><th>Marks</th></tr></thead>
+      <tbody>${sections.map((s) => `<tr><td>${esc(s.name)}</td><td>${s.kinds.map((k) => (k === 'mcq' ? 'Multiple Choice' : 'Coding')).join(', ')}</td><td>${s.count}</td><td>${fmt(s.marks)}</td></tr>`).join('')}</tbody>
+    </table>`;
+}
+
+const TERMS_HTML = `
+  <p><b>Terms of Use.</b> This assessment must be taken by the registered candidate alone, without outside help, other people, or additional devices. Attempts that break the rules may be disqualified.</p>
+  <p><b>Privacy.</b> AssessHub stores your name, email, answers, code, scores and a log of proctoring events (such as leaving full screen). Your webcam and screen are checked only in your browser and are never recorded or uploaded.</p>`;
+
 async function viewInstructions(id) {
   const t = await api(`/tests/${id}`);
   if (t.attempt && t.attempt.status !== 'in_progress') return go(`#/result/${t.attempt.id}`);
   const resuming = t.attempt?.status === 'in_progress';
-  const hasCoding = t.sections.some((s) => s.kinds.includes('coding'));
-  const langs = state.languages.map((l) => l.label).join(', ');
+  const rules = { ...t, hasCoding: t.sections.some((s) => s.kinds.includes('coding')) };
 
-  app.innerHTML = shell(`
-    <div class="page-head"><div><a class="back" href="#/dashboard">← My tests</a><h1>${esc(t.title)}</h1>${t.description ? `<p class="muted">${esc(t.description)}</p>` : ''}</div></div>
-    <div class="instr">
-      <div style="display:grid;gap:20px">
-        <section class="card">
-          <div class="card-head"><h3>Sections</h3></div>
-          <div class="table-wrap"><table class="table">
-            <thead><tr><th>Section</th><th>Type</th><th class="num">Questions</th><th class="num">Marks</th></tr></thead>
-            <tbody>${t.sections.map((s) => `<tr><td><b>${esc(s.name)}</b></td><td>${s.kinds.map((k) => (k === 'mcq' ? 'Multiple choice' : 'Coding')).join(', ')}</td><td class="num">${s.count}</td><td class="num">${fmt(s.marks)}</td></tr>`).join('')}</tbody>
-          </table></div>
-        </section>
-        <section class="card card-pad" style="display:grid;gap:14px">
-          <h3>Instructions</h3>
-          <ol class="rules">
-            <li>The test lasts <b>${t.duration_min} minutes</b>. The timer starts when you begin and keeps running even if you close the window. The test is submitted automatically when time runs out.</li>
-            <li>You can move freely between questions and sections, and change answers any time before submitting.</li>
-            <li>Multiple-choice questions carry the marks shown with each question.${t.negative_mark ? ` Each wrong answer deducts <b>${fmt(t.negative_mark)}</b> mark(s). Unanswered questions score zero.` : ' There is no negative marking.'}</li>
-            ${hasCoding ? `<li>For coding questions, <b>Run code</b> checks your program against the sample cases. <b>Submit code</b> evaluates it against hidden test cases; you earn marks in proportion to the cases passed. Your latest code is graded when the test ends. Supported languages: ${esc(langs)}.</li>` : ''}
-            <li>Your answers are saved automatically as you go.</li>
-            ${t.proctoring ? `<li>This test is <b>proctored</b>. It runs in full-screen mode with your <b>webcam on</b>. Stay visible on camera throughout. Turning the camera off, leaving full screen, or switching tabs or windows is recorded as a violation.${t.max_violations ? ` After <b>${t.max_violations}</b> violation(s) your test is submitted automatically.` : ''} The camera feed is shown only on your screen; it is not recorded or uploaded.</li>` : ''}
-          </ol>
-        </section>
-        <section class="card card-pad" style="display:grid;gap:12px">
-          <h3>Question palette</h3>
-          <div class="legend-list">
-            <div class="legend-item"><span class="swatch s-unvisited"></span>Not visited</div>
-            <div class="legend-item"><span class="swatch s-unanswered"></span>Visited but not answered</div>
-            <div class="legend-item"><span class="swatch s-answered"></span>Answered</div>
-            <div class="legend-item"><span class="swatch s-review"></span>Marked for review</div>
-            <div class="legend-item"><span class="swatch s-review-answered"></span>Answered and marked for review (counts as answered)</div>
+  app.innerHTML = `
+    <div class="hp-page">
+      ${sessionTop('<a class="hp-link" href="#/dashboard">← My tests</a>')}
+      <section class="hp-welcome">
+        <div class="hp-welcome-inner">
+          <h1>Welcome <b>${esc(state.me.name)}</b> to the online assessment for <b>${esc(t.title)}</b>.</h1>
+          <div class="hp-start">
+            <label class="hp-agree"><input type="checkbox" id="agree"> <span>I agree to the <a href="#" data-terms>Terms of Use</a> &amp; <a href="#" data-terms>Privacy Policy</a></span></label>
+            <button class="hp-start-btn" id="start" disabled>${resuming ? 'Resume Test' : 'Start Test'}</button>
           </div>
-        </section>
-      </div>
-      <aside class="card card-pad start-card">
-        <h3>${resuming ? 'Resume your test' : 'Ready to begin?'}</h3>
-        <dl class="kv">
-          <dt>Duration</dt><dd>${t.duration_min} min</dd>
-          <dt>Questions</dt><dd>${t.question_count}</dd>
-          <dt>Total marks</dt><dd>${fmt(t.total_marks)}</dd>
-          <dt>Negative marking</dt><dd>${t.negative_mark ? `−${fmt(t.negative_mark)}` : 'None'}</dd>
-          <dt>Proctoring</dt><dd>${t.proctoring ? 'Webcam + full screen' : 'Off'}</dd>
-        </dl>
-        ${t.proctoring ? `
-          <div class="cam-check">
-            <div class="cam-preview"><video id="camPreview" autoplay muted playsinline></video><span class="cam-placeholder" id="camPlaceholder">Camera is off</span></div>
-            <div class="cam-status" id="camStatus"><span class="dot"></span><span>Camera check required</span></div>
-            <button class="btn btn-block" id="camBtn" type="button">Turn on camera</button>
-          </div>` : ''}
-        <label class="check"><input type="checkbox" id="agree"> <span>I have read the instructions and will not use unfair means.</span></label>
-        <button class="btn btn-primary btn-lg btn-block" id="start" disabled>${resuming ? 'Resume test' : 'Start test'}</button>
-        ${resuming ? '<p class="small muted">Your timer is already running.</p>' : ''}
-      </aside>
-    </div>`, 'dashboard');
-  bindShell();
+        </div>
+      </section>
+      <main class="hp-instr">
+        <p class="hp-lead">Please read the instructions carefully before you start the test.</p>
+        <div class="hp-cards">
+          <section><h4>TEST DURATION</h4><div class="hp-card-box"><div class="big">${t.duration_min} Minutes</div><p>After ${t.duration_min} minutes, your test will be auto submitted</p></div></section>
+          <section><h4>NUMBER OF ATTEMPTS</h4><div class="hp-card-box"><div class="big">Only 1 Attempt</div><p>DO NOT close the browser without submitting the test. If it closes, sign in again to resume; the timer keeps running.</p></div></section>
+        </div>
+        <h4>TEST STRUCTURE</h4>
+        ${structureTable(t.sections)}
+        <h4>SPECIAL INSTRUCTIONS</h4>
+        <div class="hp-special">
+          <p>Welcome to the ${esc(t.title)}.</p>
+          <p>Test Duration: ${t.duration_min} Minutes</p>
+          ${t.description ? `<p>${esc(t.description)}</p>` : ''}
+          <p>Important Instructions:</p>
+          ${rulesHTML(rules)}
+        </div>
+      </main>
+    </div>`;
+
+  $$('[data-terms]').forEach((a) => a.addEventListener('click', (e) => {
+    e.preventDefault();
+    modal({ title: 'Terms of Use & Privacy Policy', body: TERMS_HTML, actions: [{ label: 'Close', cls: 'btn-primary' }] });
+  }));
 
   const start = $('#start');
   let starting = false;
-  const ready = () => { start.disabled = !$('#agree').checked || (t.proctoring && !cameraLive()); };
-  $('#agree').addEventListener('change', ready);
-  if (t.proctoring) {
-    teardown = () => { if (!starting) stopCamera(); };
-    const check = async () => {
-      const status = $('#camStatus');
-      try {
-        const stream = await startCamera();
-        $('#camPreview').srcObject = stream;
-        $('#camPlaceholder').hidden = true;
-        status.className = 'cam-status ok';
-        status.innerHTML = '<span class="dot"></span><span>Camera is working</span>';
-        $('#camBtn').hidden = true;
-      } catch (err) {
-        status.className = 'cam-status bad';
-        status.innerHTML = `<span class="dot"></span><span>${esc(cameraError(err))}</span>`;
-        $('#camBtn').textContent = 'Try again';
-      }
-      ready();
-    };
-    $('#camBtn').addEventListener('click', check);
-    if (await cameraPermitted()) check(); // already allowed: skip the extra click
-  }
-  start.addEventListener('click', async () => {
-    start.disabled = true;
+  $('#agree').addEventListener('change', (e) => { start.disabled = !e.target.checked; });
+  teardown = () => { if (!starting) { stopCamera(); stopScreenShare(); } };
+
+  const begin = async () => {
     starting = true;
-    // Must be requested inside the click handler, before any await.
-    if (t.proctoring && document.fullscreenEnabled) document.documentElement.requestFullscreen().catch(() => {});
+    start.disabled = true;
     try {
       const r = await api(`/tests/${id}/start`, { method: 'POST' });
       go(r.status === 'in_progress' ? `#/attempt/${r.attemptId}` : `#/result/${r.attemptId}`);
     } catch (err) {
       toast(err.message, 'error');
       starting = false;
-      ready();
+      start.disabled = !$('#agree').checked;
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     }
+  };
+  start.addEventListener('click', () => (t.proctoring ? proctorSetup(begin) : begin()));
+}
+
+// Two steps before a proctored test: camera check, then entire-screen share
+// (which also enters full screen, from the same click).
+function proctorSetup(onReady) {
+  const m = modal({ title: 'Camera Check', body: '<div class="setup" id="setup"></div>', wide: true, dismissible: true });
+  const body = $('#setup', m.el);
+  const title = $('.modal-head h3', m.el);
+
+  const cameraStep = async () => {
+    title.textContent = 'Camera Check';
+    body.innerHTML = `
+      <p>Make sure your full face is clearly visible and well lit. Your camera must stay on for the whole test.</p>
+      <div class="cam-preview"><video id="setupCam" autoplay muted playsinline></video><span class="cam-placeholder" id="camPlaceholder">Camera is off</span></div>
+      <div class="cam-status" id="camStatus"><span class="dot"></span><span>Camera check required</span></div>
+      <div class="setup-actions"><button class="btn" id="camBtn">Turn on camera</button><button class="btn btn-primary" id="camNext" disabled>Next</button></div>`;
+    const check = async () => {
+      const status = $('#camStatus', body);
+      try {
+        $('#setupCam', body).srcObject = await startCamera();
+        $('#camPlaceholder', body).hidden = true;
+        status.className = 'cam-status ok';
+        status.innerHTML = '<span class="dot"></span><span>Camera is working</span>';
+        $('#camBtn', body).hidden = true;
+        $('#camNext', body).disabled = false;
+      } catch (err) {
+        status.className = 'cam-status bad';
+        status.innerHTML = `<span class="dot"></span><span>${esc(cameraError(err))}</span>`;
+        $('#camBtn', body).textContent = 'Try again';
+      }
+    };
+    $('#camBtn', body).addEventListener('click', check);
+    $('#camNext', body).addEventListener('click', shareStep);
+    if (cameraLive() || (await cameraPermitted())) check();
+  };
+
+  const shareStep = () => {
+    title.textContent = 'Share Screen';
+    body.innerHTML = `
+      <p>Please select <b>Your Entire Screen</b> in the next step to proceed further.</p>
+      <div class="share-demo" aria-hidden="true">
+        <div class="share-picker">
+          <div><b>Choose what to share</b></div>
+          <div class="tabs"><span>Browser tab</span><span>Window</span><span class="on">Entire screen</span></div>
+          <div class="tile">Entire screen</div>
+          <div class="foot"><span>Cancel</span><span class="go">Share</span></div>
+        </div>
+      </div>
+      <p class="small muted">Your screen is not recorded or uploaded. Sharing stops when you end the test.</p>
+      <p class="form-error" id="shareErr"></p>
+      <div class="setup-actions"><button class="btn btn-primary btn-lg" id="shareOk">OK</button></div>`;
+    $('#shareOk', body).addEventListener('click', async () => {
+      // Both need the click's user activation, so call them before any await.
+      const sharing = startScreenShare();
+      if (document.fullscreenEnabled && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+      try {
+        await sharing;
+        m.close();
+        onReady();
+      } catch (err) {
+        $('#shareErr', body).textContent = shareError(err);
+      }
+    });
+  };
+
+  cameraStep();
+}
+
+// ---- screen share (checked locally only; nothing is recorded or uploaded)
+
+const screenShare = { stream: null };
+
+function startScreenShare() {
+  if (screenLive()) return Promise.resolve(screenShare.stream);
+  if (!navigator.mediaDevices?.getDisplayMedia) return Promise.reject(Object.assign(new Error('unsupported'), { name: 'NotSupportedError' }));
+  return navigator.mediaDevices.getDisplayMedia({
+    video: { displaySurface: 'monitor' },
+    audio: false,
+    monitorTypeSurfaces: 'include',
+    selfBrowserSurface: 'exclude',
+    surfaceSwitching: 'exclude',
+  }).then((stream) => {
+    const surface = stream.getVideoTracks()[0]?.getSettings().displaySurface;
+    if (surface && surface !== 'monitor') {
+      stream.getTracks().forEach((track) => track.stop());
+      throw Object.assign(new Error('wrong surface'), { name: 'WrongSurfaceError' });
+    }
+    screenShare.stream = stream;
+    return stream;
   });
+}
+
+function stopScreenShare() {
+  screenShare.stream?.getTracks().forEach((track) => track.stop());
+  screenShare.stream = null;
+}
+
+const screenLive = () => Boolean(screenShare.stream?.getVideoTracks().some((t) => t.readyState === 'live'));
+
+function shareError(err) {
+  if (err?.name === 'NotStarted') return '';
+  if (err?.name === 'WrongSurfaceError') return 'Please share your Entire Screen, not a tab or a window.';
+  if (err?.name === 'NotAllowedError') return 'Screen sharing was cancelled or blocked. Click OK and choose Entire screen.';
+  if (err?.name === 'NotSupportedError') return 'This browser cannot share the screen. Use a recent Chrome on a laptop or desktop.';
+  return 'Could not start screen sharing. Try again.';
 }
 
 // ---- webcam (shown locally only; nothing is recorded or uploaded)
@@ -467,7 +569,7 @@ function createMonaco(monaco, host, value, lang) {
   const ed = monaco.editor.create(host, {
     value,
     language: MONACO_LANG[lang],
-    theme: 'vs-dark',
+    theme: 'vs',
     automaticLayout: true,
     minimap: { enabled: false },
     fontSize: 14,
@@ -544,12 +646,14 @@ async function viewRunner(id) {
     pendingSave: null,
     saveTimer: null,
     outputs: {},
-    customOut: {},
     customInput: {},
-    consoleTab: {},
+    customOn: {},
+    edTab: {},
+    expanded: false,
     busy: false,
     listeners: [],
     lastFlag: 0,
+    picking: false,
     closed: false,
     ending: false,
   };
@@ -559,57 +663,64 @@ async function viewRunner(id) {
     R.visited = new Set(saved.visited || []);
   }
 
-  app.innerHTML = `
-    <div class="runner" id="runner">
-      <header class="runbar">
-        <span class="logo">A</span>
-        <span class="run-title">${esc(R.test.title)}</span>
-        <span class="spacer"></span>
-        <span class="vio ${R.violations ? 'has' : ''}" id="vio" ${R.proctoring ? '' : 'hidden'}></span>
-        <span class="timer" id="timer"><span class="label">Time left</span><span id="clock">--:--:--</span></span>
-        <button class="btn btn-ghost btn-sm pal-toggle" id="palToggle">Questions</button>
-        <button class="btn btn-danger btn-sm" id="submitTest">Submit test</button>
-      </header>
-      <nav class="section-tabs" id="sectionTabs"></nav>
-      <div class="runbody">
-        <main class="qpane" id="qpane"></main>
-        <aside class="palette" id="palette">
-          ${R.proctoring ? '<div class="cam-tile"><video id="camVideo" autoplay muted playsinline></video><span class="cam-badge" id="camBadge"><i></i>Camera on</span></div>' : ''}
-          <div id="paletteBody"></div>
-        </aside>
-        <div class="watermark" aria-hidden="true"></div>
-      </div>
-    </div>
-    <div class="fs-overlay cam-overlay" id="camOverlay" hidden>
+  const overlay = (id, icon, heading, text, button) => `
+    <div class="fs-overlay ${id === 'camOverlay' ? 'cam-overlay' : id === 'shareOverlay' ? 'share-overlay' : ''}" id="${id}" hidden>
       <div class="fs-card">
-        <div class="fs-icon">◉</div>
-        <h2>Camera required</h2>
-        <p class="muted">This test must be taken with your webcam on. Turn it back on to continue; the timer keeps running.</p>
-        <p class="small" id="camError" style="color:var(--bad)"></p>
-        <button class="btn btn-primary btn-lg" id="camRetry">Turn on camera</button>
-      </div>
-    </div>
-    <div class="fs-overlay" id="fsOverlay" hidden>
-      <div class="fs-card">
-        <div class="fs-icon">⛶</div>
-        <h2>Return to full screen</h2>
-        <p class="muted">This test must be taken in full-screen mode. Leaving full screen, switching tabs or windows is recorded as a violation.</p>
-        <p class="small" id="fsCount"></p>
-        <button class="btn btn-primary btn-lg" id="fsBtn">Enter full screen</button>
+        <div class="fs-icon">${icon}</div>
+        <h2>${heading}</h2>
+        <p class="muted">${text}</p>
+        <p class="small" data-error style="color:var(--bad)"></p>
+        <button class="btn btn-primary btn-lg" data-retry>${button}</button>
       </div>
     </div>`;
 
+  app.innerHTML = `
+    <div class="hp-session" id="runner">
+      ${sessionTop('<button class="hp-instr-btn" id="showInstr"><span class="qmark">?</span> Instructions</button>')}
+      <div class="hp-subbar">
+        ${R.proctoring ? `
+          <div class="hp-cam"><video id="camVideo" autoplay muted playsinline></video></div>
+          <span class="hp-badge" id="camBadge"><i></i>Camera on</span>
+          <span class="hp-badge" id="shareBadge"><i></i>Screen shared</span>
+          <span class="vio" id="vio"></span>` : ''}
+        <span class="spacer"></span>
+        <span class="hp-timer" id="timer">TIME LEFT: <b id="clock">--:--:--</b></span>
+      </div>
+      <div class="hp-body">
+        <nav class="hp-qnav" id="qnav" aria-label="Questions"></nav>
+        <main class="hp-main" id="qpane"></main>
+        <div class="watermark" aria-hidden="true"></div>
+      </div>
+      <footer class="hp-foot">
+        <div></div>
+        <div class="hp-foot-center">
+          <button class="hp-prev" id="prevQ">Previous Question</button>
+          <button class="hp-next" id="nextQ">Next Question</button>
+        </div>
+        <div class="hp-foot-right"><button class="hp-end" id="endTest">End Test</button></div>
+      </footer>
+    </div>
+    ${overlay('camOverlay', '◉', 'Camera required', 'This test must be taken with your webcam on. Turn it back on to continue; the timer keeps running.', 'Turn on camera')}
+    ${overlay('shareOverlay', '▣', 'Share your entire screen', 'This test requires your entire screen to be shared. Share it again to continue; the timer keeps running.', 'Share screen')}
+    ${overlay('fsOverlay', '⛶', 'Return to full screen', 'This test must be taken in full-screen mode. Leaving full screen, switching tabs or windows is recorded as a violation.', 'Enter full screen')}`;
+
   $('.watermark').style.backgroundImage = watermark(state.me.email);
-  $('#submitTest').addEventListener('click', confirmSubmit);
-  $('#palToggle').addEventListener('click', () => $('#runner').classList.toggle('pal-open'));
-  $('#fsBtn').addEventListener('click', () => document.documentElement.requestFullscreen().catch(() => toast('Your browser blocked full screen. Try again.', 'error')));
-  $('#sectionTabs').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-sec]');
-    if (b) showQuestion(R.questions.findIndex((q) => q.section === R.sections[Number(b.dataset.sec)]));
-  });
-  $('#palette').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-goto]');
-    if (b) { showQuestion(Number(b.dataset.goto)); $('#runner').classList.remove('pal-open'); }
+  $('#endTest').addEventListener('click', confirmSubmit);
+  $('#prevQ').addEventListener('click', () => showQuestion(R.idx - 1));
+  $('#nextQ').addEventListener('click', () => showQuestion(R.idx + 1));
+  $('#showInstr').addEventListener('click', showInstructions);
+  $('#fsOverlay [data-retry]').addEventListener('click', () => document.documentElement.requestFullscreen().catch(() => toast('Your browser blocked full screen. Try again.', 'error')));
+  $('#qnav').addEventListener('click', (e) => {
+    const star = e.target.closest('[data-star]');
+    if (star) {
+      const i = Number(star.dataset.star);
+      const q = R.questions[i];
+      setAnswer(q, { review: !R.answers[q.id]?.review });
+      if (i === R.idx && q.kind === 'mcq') showQuestion(i); // refresh its "Mark for review" link
+      return;
+    }
+    const item = e.target.closest('[data-goto]');
+    if (item) showQuestion(Number(item.dataset.goto));
   });
 
   renderViolations();
@@ -617,6 +728,25 @@ async function viewRunner(id) {
   startTimer();
   setupProctoring();
   teardown = closeRunner;
+}
+
+function showInstructions() {
+  const sections = R.sections.map((name) => {
+    const qs = R.questions.filter((q) => q.section === name);
+    return { name, count: qs.length, marks: qs.reduce((n, q) => n + q.marks, 0), kinds: [...new Set(qs.map((q) => q.kind))] };
+  });
+  modal({
+    title: 'Instructions',
+    wide: true,
+    body: `${structureTable(sections)}${rulesHTML({
+      duration_min: R.test.duration_min,
+      negative_mark: R.test.negative_mark,
+      proctoring: R.proctoring,
+      max_violations: R.maxViolations,
+      hasCoding: R.questions.some((q) => q.kind === 'coding'),
+    })}`,
+    actions: [{ label: 'Close', cls: 'btn-primary' }],
+  });
 }
 
 function persistRunState() {
@@ -636,50 +766,33 @@ function qStatus(q) {
 }
 const isAnswered = (s) => s === 'answered' || s === 'review-answered';
 
-function renderSectionTabs() {
-  const current = R.questions[R.idx].section;
-  $('#sectionTabs').innerHTML = R.sections.map((sec, i) => {
-    const qs = R.questions.filter((q) => q.section === sec);
-    const done = qs.filter((q) => isAnswered(qStatus(q))).length;
-    return `<button class="sec-tab ${sec === current ? 'active' : ''}" data-sec="${i}">${esc(sec)} <span class="sec-count">${done}/${qs.length}</span></button>`;
-  }).join('');
-}
-
 const STATUS_LABEL = {
   unvisited: 'Not visited',
   unanswered: 'Not answered',
   answered: 'Answered',
   review: 'Marked for review',
-  'review-answered': 'Answered & marked',
+  'review-answered': 'Answered & marked for review',
 };
 
-function renderPalette() {
-  const counts = Object.fromEntries(Object.keys(STATUS_LABEL).map((k) => [k, 0]));
-  const groups = R.sections.map((sec) => {
-    const buttons = R.questions.map((q, i) => [q, i]).filter(([q]) => q.section === sec).map(([q, i]) => {
+function renderNav() {
+  const answered = R.questions.filter((q) => isAnswered(qStatus(q))).length;
+  let html = `<div class="hp-qnav-count"><b>${answered}/${R.questions.length}</b>answered</div>`;
+  for (const sec of R.sections) {
+    if (R.sections.length > 1) html += `<div class="hp-qsec" title="${esc(sec)}">${esc(sec)}</div>`;
+    R.questions.forEach((q, i) => {
+      if (q.section !== sec) return;
       const s = qStatus(q);
-      counts[s]++;
-      return `<button class="pal-btn s-${s} ${i === R.idx ? 'current' : ''}" data-goto="${i}" title="Q${i + 1}: ${STATUS_LABEL[s]}" aria-label="Question ${i + 1}, ${STATUS_LABEL[s]}">${i + 1}</button>`;
-    }).join('');
-    return `<div class="pal-sec"><div class="pal-sec-title">${esc(sec)}</div><div class="pal-grid">${buttons}</div></div>`;
-  }).join('');
-
-  $('#paletteBody').innerHTML = `
-    <div class="pal-head">
-      <span class="avatar">${esc(initials(state.me.name))}</span>
-      <div style="min-width:0"><div class="uname">${esc(state.me.name)}</div><div class="small faint">${esc(state.me.email)}</div></div>
-    </div>
-    <div class="legend">
-      ${Object.entries(STATUS_LABEL).map(([k, label]) => `<span><i class="swatch s-${k}"></i>${label}<b>${counts[k]}</b></span>`).join('')}
-    </div>
-    ${groups}
-    <div class="pal-foot"><button class="btn btn-block" data-submit>Submit test</button></div>`;
-  $('[data-submit]', $('#paletteBody')).addEventListener('click', confirmSubmit);
-}
-
-function refreshNav() {
-  renderSectionTabs();
-  renderPalette();
+      const review = R.answers[q.id]?.review;
+      html += `
+        <div class="hp-qitem s-${s} ${i === R.idx ? 'current' : ''}" data-goto="${i}" role="button" tabindex="0" title="Question ${i + 1}: ${STATUS_LABEL[s]}">
+          <span class="n">${i + 1}</span>
+          <button class="star ${review ? 'on' : ''}" data-star="${i}" aria-label="${review ? 'Unmark' : 'Mark'} question ${i + 1} for review">${review ? '★' : '☆'}</button>
+        </div>`;
+    });
+  }
+  $('#qnav').innerHTML = html;
+  $('#prevQ').disabled = R.idx === 0;
+  $('#nextQ').disabled = R.idx === R.questions.length - 1;
 }
 
 function showQuestion(i) {
@@ -690,7 +803,8 @@ function showQuestion(i) {
   const q = R.questions[i];
   R.visited.add(q.id);
   persistRunState();
-  refreshNav();
+  renderNav();
+  $('.hp-qitem.current')?.scrollIntoView({ block: 'nearest' });
 
   const pane = $('#qpane');
   pane.onclick = null;
@@ -699,38 +813,36 @@ function showQuestion(i) {
   else bindCoding(q);
 }
 
-function marksTag(q) {
-  const neg = q.kind === 'mcq' && R.test.negative_mark ? ` &nbsp;<i>−${fmt(R.test.negative_mark)}</i>` : '';
-  return `<span class="marks-tag">Marks <b>+${fmt(q.marks)}</b>${neg}</span>`;
-}
-
-function qMeta(q, i) {
-  return `<div class="q-meta"><span class="q-index">Question ${i + 1} <span class="faint">of ${R.questions.length}</span></span><span class="tag">${esc(q.section)}</span>${marksTag(q)}</div>`;
+function qHeader(q, i) {
+  return `
+    <div class="hp-qhead">
+      <span>QUESTION:<b>${i + 1}</b></span>
+      <span>GROUP:<b>${esc(q.section)}</b></span>
+      <span>SECTION:<b>${q.kind === 'mcq' ? 'Multiple Choice' : 'Coding'}</b></span>
+      <span>Mark(s): ${fmt(q.marks)}${q.kind === 'mcq' && R.test.negative_mark ? ` &nbsp;·&nbsp; Negative: ${fmt(R.test.negative_mark)}` : ''}</span>
+    </div>`;
 }
 
 function mcqHTML(q, i) {
   const a = R.answers[q.id] || {};
-  const last = i === R.questions.length - 1;
   return `
-    <div class="mcq-scroll">
-      <div class="mcq">
-        ${qMeta(q, i)}
-        <div class="q-text">${rich(q.text)}</div>
-        <div class="options" role="radiogroup">
+    ${qHeader(q, i)}
+    <div class="hp-split">
+      <section class="hp-qcard hp-question"><div class="q-text">${rich(q.text)}</div></section>
+      <section class="hp-qcard hp-answer">
+        <div class="hp-answer-head">Choose the correct option</div>
+        <div class="hp-options" role="radiogroup">
           ${q.options.map((o, k) => `
-            <button type="button" class="option ${a.choice === k ? 'selected' : ''}" data-choice="${k}" role="radio" aria-checked="${a.choice === k}">
-              <span class="opt-key">${LETTERS[k]}</span><span>${esc(o)}</span>
+            <button type="button" class="hp-option ${a.choice === k ? 'selected' : ''}" data-choice="${k}" role="radio" aria-checked="${a.choice === k}">
+              <span class="radio"></span><span class="key">${LETTERS[k]}.</span><span>${esc(o)}</span>
             </button>`).join('')}
         </div>
-      </div>
-    </div>
-    <footer class="q-actions">
-      <button class="btn btn-ghost btn-review ${a.review ? 'on' : ''}" data-act="review">${a.review ? '★ Marked for review' : '☆ Mark for review & next'}</button>
-      <button class="btn btn-ghost" data-act="clear" ${a.choice == null ? 'disabled' : ''}>Clear response</button>
-      <span class="spacer"></span>
-      <button class="btn" data-act="prev" ${i === 0 ? 'disabled' : ''}>← Previous</button>
-      <button class="btn btn-primary" data-act="next">${last ? 'Review & submit' : 'Save & next →'}</button>
-    </footer>`;
+        <div class="hp-answer-foot">
+          <button class="hp-text-btn" data-act="clear" ${a.choice == null ? 'disabled' : ''}>Clear response</button>
+          <button class="hp-text-btn" data-act="review">${a.review ? '★ Unmark review' : '☆ Mark for review'}</button>
+        </div>
+      </section>
+    </div>`;
 }
 
 function bindMcq(q) {
@@ -740,7 +852,7 @@ function bindMcq(q) {
     if (opt) {
       const choice = Number(opt.dataset.choice);
       setAnswer(q, { choice });
-      $$('.option', pane).forEach((el) => {
+      $$('.hp-option', pane).forEach((el) => {
         const on = Number(el.dataset.choice) === choice;
         el.classList.toggle('selected', on);
         el.setAttribute('aria-checked', on);
@@ -749,15 +861,8 @@ function bindMcq(q) {
       return;
     }
     const act = e.target.closest('[data-act]')?.dataset.act;
-    const a = R.answers[q.id] || {};
     if (act === 'clear') { setAnswer(q, { choice: null }); showQuestion(R.idx); }
-    if (act === 'review') {
-      setAnswer(q, { review: !a.review });
-      if (!a.review && R.idx < R.questions.length - 1) showQuestion(R.idx + 1);
-      else showQuestion(R.idx);
-    }
-    if (act === 'prev') showQuestion(R.idx - 1);
-    if (act === 'next') R.idx < R.questions.length - 1 ? showQuestion(R.idx + 1) : confirmSubmit();
+    if (act === 'review') { setAnswer(q, { review: !R.answers[q.id]?.review }); showQuestion(R.idx); }
   };
 }
 
@@ -776,7 +881,7 @@ async function saveAnswer(body, tries = 3) {
 
 function setAnswer(q, patch) {
   R.answers[q.id] = { ...R.answers[q.id], ...patch };
-  refreshNav();
+  renderNav();
   saveAnswer({ qid: q.id, ...patch }).catch((err) => {
     if (err.status !== 409) toast(`Could not save your answer: ${err.message}`, 'error');
   });
@@ -790,52 +895,54 @@ const curLang = (q) => {
   return state.languages.find((l) => q.starter?.[l.id])?.id || state.languages[0]?.id;
 };
 const codeFor = (q, lang) => R.answers[q.id]?.codes?.[lang] ?? q.starter?.[lang] ?? '';
+const langLabel = (id) => state.languages.find((l) => l.id === id)?.label || id;
 
 function codingHTML(q, i) {
   const lang = curLang(q);
-  const sec = (title, text) => (text ? `<h4>${title}</h4><div class="prose">${rich(text)}</div>` : '');
+  const block = (label, text) => (text ? `<span class="lbl">${label}:</span><div class="prose">${rich(text)}</div>` : '');
   return `
-    <div class="coding">
-      <section class="problem">
-        ${qMeta(q, i)}
-        <h2 class="problem-title">${esc(q.title)}</h2>
+    ${qHeader(q, i)}
+    <div class="hp-split ${R.expanded ? 'expanded' : ''}" id="codingSplit">
+      <section class="hp-qcard hp-question">
+        <h2>${esc(q.title)}</h2>
         <div class="prose">${rich(q.statement)}</div>
-        ${sec('Input format', q.input_format)}
-        ${sec('Output format', q.output_format)}
-        ${sec('Constraints', q.constraints)}
+        ${block('Input Format', q.input_format)}
+        ${block('Output Format', q.output_format)}
+        ${block('Constraints', q.constraints)}
         ${q.samples.map((s, k) => `
-          <div class="sample">
-            <div class="sample-head">Sample ${k + 1}</div>
-            <div class="sample-grid"><div><span>Input</span><pre>${esc(s.input)}</pre></div><div><span>Output</span><pre>${esc(s.output)}</pre></div></div>
-          </div>`).join('')}
-        <p class="small faint">${q.hidden_count} hidden test case${q.hidden_count === 1 ? '' : 's'} · Time limit ${q.time_limit_ms / 1000}s per case</p>
-        <div class="problem-nav">
-          <button class="btn" data-act="prev" ${i === 0 ? 'disabled' : ''}>← Previous</button>
-          <span class="spacer"></span>
-          <button class="btn" data-act="next">${i === R.questions.length - 1 ? 'Review & submit' : 'Next →'}</button>
-        </div>
+          <span class="lbl">Sample Input ${k + 1}:</span><pre>${esc(s.input)}</pre>
+          <span class="lbl">Sample Output ${k + 1}:</span><pre>${esc(s.output)}</pre>`).join('')}
+        <p class="meta-note">${q.hidden_count} hidden test case${q.hidden_count === 1 ? '' : 's'} · Time limit ${q.time_limit_ms / 1000}s per case</p>
       </section>
-      <section class="workspace">
-        <div class="ws-bar">
-          <select class="select" id="langSel" aria-label="Language">
+      <section class="hp-editor">
+        <div class="hp-ed-bar">
+          <button class="hp-ed-tab" data-edtab="current">Current Code</button>
+          <button class="hp-ed-tab" data-edtab="versions">Previous Versions</button>
+          <select class="hp-lang" id="langSel" aria-label="Language">
             ${state.languages.map((l) => `<option value="${l.id}" ${l.id === lang ? 'selected' : ''}>${esc(l.label)}</option>`).join('')}
           </select>
-          <button class="btn btn-ghost btn-sm" data-act="reset">Reset code</button>
           <span class="spacer"></span>
           <span class="save-state" id="saveState"></span>
+          <button class="hp-icon" data-act="expand" title="${R.expanded ? 'Show the question' : 'Expand the editor'}">${R.expanded ? '⤡' : '⤢'}</button>
+          <button class="hp-icon" data-act="reset" title="Reset to starter code">⟲</button>
         </div>
-        <div class="editor-host" id="editorHost"><div class="loading">Loading editor…</div></div>
-        <div class="console">
-          <div class="console-head">
-            <div class="tabs">
-              <button class="tab" data-tab="result">Test results</button>
-              <button class="tab" data-tab="custom">Custom input</button>
-            </div>
-            <span class="spacer"></span>
-            <button class="btn btn-sm" data-act="run">▶ Run code</button>
-            <button class="btn btn-sm btn-success" data-act="evaluate">Submit code</button>
-          </div>
-          <div class="console-body" id="consoleBody"></div>
+        <div class="hp-ed-main">
+          <div class="editor-host" id="editorHost"><div class="loading">Loading editor…</div></div>
+          <div class="hp-versions" id="versions" hidden></div>
+        </div>
+        <div class="hp-custom" id="customBox" ${R.customOn[q.id] ? '' : 'hidden'}>
+          <textarea class="input mono" id="customIn" spellcheck="false" placeholder="Custom input (stdin)">${esc(R.customInput[q.id] ?? q.samples[0]?.input ?? '')}</textarea>
+        </div>
+        <div class="hp-output" id="output" hidden>
+          <div class="hp-output-head"><b>Output</b><span class="spacer"></span><button class="hp-icon" data-act="close-output" title="Close">×</button></div>
+          <div class="hp-output-body" id="consoleBody"></div>
+        </div>
+        <div class="hp-ed-actions">
+          <label class="hp-custom-toggle"><input type="checkbox" id="useCustom" ${R.customOn[q.id] ? 'checked' : ''}> Test against custom input</label>
+          <span class="spacer"></span>
+          <button class="hp-obtn" data-act="run" title="Ctrl/⌘ + Enter">Run Code</button>
+          <button class="hp-obtn" data-act="tests">Run Tests</button>
+          <button class="hp-pbtn" data-act="evaluate">Submit &amp; Continue Coding</button>
         </div>
       </section>
     </div>`;
@@ -844,8 +951,9 @@ function codingHTML(q, i) {
 function bindCoding(q) {
   const pane = $('#qpane');
   mountEditor(q);
-  renderConsole(q);
-  setSaveState(R.answers[q.id]?.codes ? 'All changes saved' : '');
+  setEdTab(q, R.edTab[q.id] || 'current');
+  renderOutput(q);
+  setSaveState(R.answers[q.id]?.codes ? 'Saved' : '');
 
   $('#langSel').addEventListener('change', (e) => {
     if (!R.editor) return;
@@ -855,21 +963,66 @@ function bindCoding(q) {
     R.editor.setLanguage(lang);
     R.editor.setValue(codeFor(q, lang)); // triggers a save with the new language
   });
+  $('#useCustom').addEventListener('change', (e) => {
+    R.customOn[q.id] = e.target.checked;
+    $('#customBox').hidden = !e.target.checked;
+  });
+  $('#customIn').addEventListener('input', (e) => { R.customInput[q.id] = e.target.value; });
 
   pane.onclick = async (e) => {
-    const tab = e.target.closest('[data-tab]');
-    if (tab) { R.consoleTab[q.id] = tab.dataset.tab; renderConsole(q); return; }
+    const tab = e.target.closest('[data-edtab]');
+    if (tab) return setEdTab(q, tab.dataset.edtab);
+    const load = e.target.closest('[data-load]');
+    if (load) return loadVersion(q, Number(load.dataset.load));
     const act = e.target.closest('[data-act]')?.dataset.act;
-    if (act === 'prev') showQuestion(R.idx - 1);
-    if (act === 'next') R.idx < R.questions.length - 1 ? showQuestion(R.idx + 1) : confirmSubmit();
-    if (act === 'run') runCode(q, false);
-    if (act === 'run-custom') runCode(q, true);
+    if (act === 'run') runCode(q, 'run');
+    if (act === 'tests') runCode(q, 'tests');
     if (act === 'evaluate') evaluateCode(q);
+    if (act === 'close-output') { R.outputs[q.id] = null; renderOutput(q); }
+    if (act === 'expand') {
+      R.expanded = !R.expanded;
+      $('#codingSplit').classList.toggle('expanded', R.expanded);
+      const b = e.target.closest('[data-act]');
+      b.textContent = R.expanded ? '⤡' : '⤢';
+      b.title = R.expanded ? 'Show the question' : 'Expand the editor';
+    }
     if (act === 'reset' && R.editor) {
       const ok = await confirmModal('Reset code?', 'This replaces your code in this language with the starter template.', 'Reset');
       if (ok && R.editor) R.editor.setValue(q.starter?.[curLang(q)] ?? '');
     }
   };
+}
+
+function setEdTab(q, tab) {
+  R.edTab[q.id] = tab;
+  $$('[data-edtab]').forEach((b) => b.classList.toggle('active', b.dataset.edtab === tab));
+  const panel = $('#versions');
+  panel.hidden = tab !== 'versions';
+  if (tab !== 'versions') return;
+  const versions = R.answers[q.id]?.versions || [];
+  panel.innerHTML = versions.length
+    ? versions.map((v, k) => `
+        <div class="hp-version">
+          <div>
+            <b>Version ${versions.length - k}</b>
+            <span class="small muted">${esc(langLabel(v.lang))} · ${new Date(v.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })} · ${v.passed}/${v.total} hidden test cases passed</span>
+          </div>
+          <button class="hp-obtn" data-load="${k}">Load</button>
+        </div>`).join('')
+    : '<p class="muted">No previous versions yet. A version is saved each time you click <b>Submit &amp; Continue Coding</b>.</p>';
+}
+
+async function loadVersion(q, k) {
+  const v = R.answers[q.id]?.versions?.[k];
+  if (!v || !R.editor) return;
+  if (!(await confirmModal('Load this version?', 'Your current code in that language will be replaced with this version.', 'Load version', 'btn-primary'))) return;
+  if (!R.editor) return;
+  flushCodeSave();
+  R.answers[q.id] = { ...R.answers[q.id], lang: v.lang };
+  $('#langSel').value = v.lang;
+  R.editor.setLanguage(v.lang);
+  R.editor.setValue(v.code);
+  setEdTab(q, 'current');
 }
 
 async function mountEditor(q) {
@@ -880,7 +1033,7 @@ async function mountEditor(q) {
   const lang = curLang(q);
   R.editor = monaco ? createMonaco(monaco, host, codeFor(q, lang), lang) : createTextarea(host, codeFor(q, lang));
   R.editor.onChange(() => scheduleSave(q));
-  R.editor.onRun(() => runCode(q, false));
+  R.editor.onRun(() => runCode(q, 'run'));
 }
 
 function disposeEditor() {
@@ -912,52 +1065,37 @@ function flushCodeSave() {
   R.pendingSave = null;
   setSaveState('Saving…');
   return saveAnswer(body)
-    .then(() => { if (R.questions[R.idx]?.id === body.qid) setSaveState('All changes saved'); refreshNav(); })
+    .then(() => { if (R.questions[R.idx]?.id === body.qid) setSaveState('Saved'); renderNav(); })
     .catch((err) => { if (err.status !== 409) { setSaveState('Not saved, retrying on next change'); R.pendingSave ??= body; } });
 }
 
 function setRunButtons(disabled) {
-  $$('[data-act=run], [data-act=evaluate], [data-act=run-custom]').forEach((b) => { b.disabled = disabled; });
+  $$('[data-act=run], [data-act=tests], [data-act=evaluate]').forEach((b) => { b.disabled = disabled; });
 }
 
-async function runCode(q, custom) {
-  if (!R.editor || R.busy) return;
-  R.busy = true;
-  setRunButtons(true);
-  const lang = curLang(q);
-  const code = R.editor.getValue();
-  const bucket = custom ? R.customOut : R.outputs;
-  if (!custom) R.consoleTab[q.id] = 'result';
-  bucket[q.id] = { loading: custom ? 'Running with your input…' : 'Running against sample cases…' };
-  renderConsole(q);
-  await flushCodeSave();
-  try {
-    const body = { qid: q.id, lang, code };
-    if (custom) body.custom_input = R.customInput[q.id] ?? q.samples[0]?.input ?? '';
-    bucket[q.id] = { kind: 'run', ...(await api(`/attempts/${R.id}/run`, { method: 'POST', body })) };
-  } catch (err) {
-    if (err.status === 409) return endRunner(err.message);
-    bucket[q.id] = { error: err.message };
-  } finally {
-    R.busy = false;
-    setRunButtons(false);
-  }
-  if (R.questions[R.idx].id === q.id) renderConsole(q);
-}
+const normalizeOut = (s) => String(s).replace(/\r\n?/g, '\n').split('\n').map((l) => l.trimEnd()).join('\n').trim();
 
-async function evaluateCode(q) {
+// mode "run": one input (custom, or sample 1); mode "tests": every sample case.
+async function runCode(q, mode) {
   if (!R.editor || R.busy) return;
+  const custom = mode === 'run' && R.customOn[q.id];
   R.busy = true;
   setRunButtons(true);
-  R.consoleTab[q.id] = 'result';
-  R.outputs[q.id] = { loading: 'Evaluating against hidden test cases…' };
-  renderConsole(q);
+  R.outputs[q.id] = { loading: mode === 'tests' ? 'Running sample test cases…' : 'Running your code…' };
+  renderOutput(q);
   await flushCodeSave();
   try {
-    const r = await api(`/attempts/${R.id}/evaluate`, { method: 'POST', body: { qid: q.id, lang: curLang(q), code: R.editor.getValue() } });
-    R.answers[q.id] = { ...R.answers[q.id], eval: r.eval };
-    R.outputs[q.id] = { kind: 'eval', ...r };
-    refreshNav();
+    const body = { qid: q.id, lang: curLang(q), code: R.editor.getValue() };
+    if (mode === 'run') body.custom_input = custom ? (R.customInput[q.id] ?? q.samples[0]?.input ?? '') : (q.samples[0]?.input ?? '');
+    const r = await api(`/attempts/${R.id}/run`, { method: 'POST', body });
+    if (mode === 'run' && !custom && q.samples[0] && r.results[0]?.verdict === 'Executed') {
+      // Judge "Run Code" on sample 1 against its expected output.
+      const res = r.results[0];
+      res.expected = q.samples[0].output;
+      res.verdict = normalizeOut(res.stdout) === normalizeOut(res.expected) ? 'Accepted' : 'Wrong Answer';
+      res.label = 'Sample 1';
+    }
+    R.outputs[q.id] = { kind: mode, ...r };
   } catch (err) {
     if (err.status === 409) return endRunner(err.message);
     R.outputs[q.id] = { error: err.message };
@@ -965,18 +1103,41 @@ async function evaluateCode(q) {
     R.busy = false;
     setRunButtons(false);
   }
-  if (R.questions[R.idx].id === q.id) renderConsole(q);
+  if (R.questions[R.idx].id === q.id) renderOutput(q);
+}
+
+async function evaluateCode(q) {
+  if (!R.editor || R.busy) return;
+  R.busy = true;
+  setRunButtons(true);
+  R.outputs[q.id] = { loading: 'Evaluating against hidden test cases…' };
+  renderOutput(q);
+  await flushCodeSave();
+  try {
+    const r = await api(`/attempts/${R.id}/evaluate`, { method: 'POST', body: { qid: q.id, lang: curLang(q), code: R.editor.getValue() } });
+    R.answers[q.id] = { ...R.answers[q.id], eval: r.eval, versions: r.versions };
+    R.outputs[q.id] = { kind: 'eval', ...r };
+    renderNav();
+    if (R.edTab[q.id] === 'versions') setEdTab(q, 'versions');
+  } catch (err) {
+    if (err.status === 409) return endRunner(err.message);
+    R.outputs[q.id] = { error: err.message };
+  } finally {
+    R.busy = false;
+    setRunButtons(false);
+  }
+  if (R.questions[R.idx].id === q.id) renderOutput(q);
 }
 
 const verdictClass = (v) => (v === 'Accepted' || v === 'Executed' ? 'verdict-ok' : 'verdict-bad');
 
 function caseHTML(r, k, open) {
-  const label = r.expected == null ? 'Output' : `Sample ${k + 1}`;
+  const label = r.label || (r.expected == null ? 'Output' : `Sample ${k + 1}`);
   return `
     <details class="case" ${open ? 'open' : ''}>
       <summary><span>${label}</span><span class="${verdictClass(r.verdict)}">${esc(r.verdict)}</span><span class="spacer"></span><span class="small faint">${r.timeMs} ms</span></summary>
       <div class="case-body">
-        ${r.expected != null ? `<div class="io"><span>Input</span><pre>${esc(r.input)}</pre></div>` : ''}
+        <div class="io"><span>Input</span><pre>${esc(r.input) || '<span class="faint">(empty)</span>'}</pre></div>
         <div class="io"><span>Your output</span><pre>${esc(r.stdout) || '<span class="faint">(no output)</span>'}</pre></div>
         ${r.expected != null ? `<div class="io"><span>Expected output</span><pre>${esc(r.expected)}</pre></div>` : ''}
         ${r.stderr ? `<div class="io"><span>Error output</span><pre class="err">${esc(r.stderr)}</pre></div>` : ''}
@@ -990,58 +1151,30 @@ function evalHTML(ev, score, marks) {
   return `
     ${ev.compile_error ? `<div class="compile-box"><h4>Compilation error</h4><pre>${esc(ev.compile_error)}</pre></div>` : ''}
     <div class="eval-summary">
-      <div><div class="big" style="color:${color}">${ev.passed}/${ev.total}</div><div class="small muted">hidden cases passed</div></div>
+      <div><div class="big" style="color:${color}">${ev.passed}/${ev.total}</div><div class="small muted">hidden test cases passed</div></div>
       <div class="bar"><span style="width:${ratio * 100}%;background:${color}"></span></div>
       ${score != null ? `<div style="text-align:right"><div class="big">${fmt(score)}</div><div class="small muted">of ${fmt(marks)} marks</div></div>` : ''}
     </div>
-    <div class="verdict-chips">${ev.verdicts.map((v, k) => `<span class="badge ${v === 'Accepted' ? 'ok' : 'bad'}" title="${esc(v)}">#${k + 1} ${v === 'Accepted' ? '✓' : esc(v)}</span>`).join('')}</div>`;
+    <div class="verdict-chips">${ev.verdicts.map((v, k) => `<span class="badge ${v === 'Accepted' ? 'ok' : 'bad'}" title="${esc(v)}">#${k + 1} ${v === 'Accepted' ? '✓' : esc(v)}</span>`).join('')}</div>
+    <p class="small muted">Saved as a version. You can keep coding; your latest code is graded when the test ends.</p>`;
 }
 
-function renderConsole(q) {
+function renderOutput(q) {
+  const panel = $('#output');
   const body = $('#consoleBody');
-  if (!body) return;
-  const tab = R.consoleTab[q.id] || 'result';
-  $$('.console [data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-
-  if (tab === 'custom') {
-    if (R.customInput[q.id] == null) R.customInput[q.id] = q.samples[0]?.input ?? '';
-    const out = R.customOut[q.id];
-    body.innerHTML = `
-      <div class="custom">
-        <textarea class="input mono" id="customIn" spellcheck="false" placeholder="Input for your program (stdin)">${esc(R.customInput[q.id])}</textarea>
-        <div><button class="btn btn-sm" data-act="run-custom" ${R.busy ? 'disabled' : ''}>Run with this input</button></div>
-      </div>
-      ${out?.loading ? `<div class="running"><span class="spinner sm"></span>${esc(out.loading)}</div>` : ''}
-      ${out?.error ? `<div class="compile-box"><pre>${esc(out.error)}</pre></div>` : ''}
-      ${out?.compile_error ? `<div class="compile-box"><h4>Compilation error</h4><pre>${esc(out.compile_error)}</pre></div>` : ''}
-      ${out?.results && !out.compile_error ? caseHTML(out.results[0], 0, true) : ''}`;
-    $('#customIn').addEventListener('input', (e) => { R.customInput[q.id] = e.target.value; });
-    return;
-  }
-
+  if (!panel || !body) return;
   const out = R.outputs[q.id];
-  const lastEval = R.answers[q.id]?.eval;
-  if (out?.loading) {
-    body.innerHTML = `<div class="running"><span class="spinner sm"></span>${esc(out.loading)}</div>`;
-  } else if (out?.error) {
-    body.innerHTML = `<div class="compile-box"><pre>${esc(out.error)}</pre></div>`;
-  } else if (out?.kind === 'run') {
+  panel.hidden = !out;
+  if (!out) return;
+  if (out.loading) body.innerHTML = `<div class="running"><span class="spinner sm"></span>${esc(out.loading)}</div>`;
+  else if (out.error) body.innerHTML = `<div class="compile-box"><pre>${esc(out.error)}</pre></div>`;
+  else if (out.compile_error) body.innerHTML = `<div class="compile-box"><h4>Compilation error</h4><pre>${esc(out.compile_error)}</pre></div>`;
+  else if (out.kind === 'eval') body.innerHTML = evalHTML(out.eval, out.score, out.marks);
+  else if (out.kind === 'tests') {
     const passed = out.results.filter((r) => r.verdict === 'Accepted').length;
-    body.innerHTML = out.compile_error
-      ? `<div class="compile-box"><h4>Compilation error</h4><pre>${esc(out.compile_error)}</pre></div>`
-      : `<div class="small ${passed === out.results.length ? 'verdict-ok' : 'verdict-bad'}" style="font-weight:600">${passed}/${out.results.length} sample cases passed</div>
-         ${out.results.map((r, k) => caseHTML(r, k, r.verdict !== 'Accepted')).join('')}`;
-  } else if (out?.kind === 'eval') {
-    body.innerHTML = evalHTML(out.eval, out.score, out.marks);
-  } else if (lastEval) {
-    body.innerHTML = `<div class="small muted">Last submission (${esc(state.languages.find((l) => l.id === lastEval.lang)?.label || lastEval.lang)})</div>${evalHTML(lastEval)}`;
-  } else {
-    body.innerHTML = `
-      <div class="console-empty">
-        <div><b>Run code</b> checks your program against the sample cases. <b>Submit code</b> evaluates it against the hidden cases that decide your marks.</div>
-        <div class="faint">Shortcut: <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> runs your code. Your code is saved automatically.</div>
-      </div>`;
-  }
+    body.innerHTML = `<div class="small ${passed === out.results.length ? 'verdict-ok' : 'verdict-bad'}" style="font-weight:600">${passed}/${out.results.length} sample test cases passed</div>
+      ${out.results.map((r, k) => caseHTML(r, k, r.verdict !== 'Accepted')).join('')}`;
+  } else body.innerHTML = caseHTML(out.results[0], 0, true);
 }
 
 // ---- timer, proctoring, submission
@@ -1073,8 +1206,6 @@ function renderViolations() {
   if (!el) return;
   el.classList.toggle('has', R.violations > 0);
   el.innerHTML = `<span class="dot"></span>${R.violations ? `Violations ${R.violations}${R.maxViolations ? `/${R.maxViolations}` : ''}` : 'Proctored'}`;
-  const fsCount = $('#fsCount');
-  if (fsCount) fsCount.textContent = R.maxViolations ? `Violations so far: ${R.violations} of ${R.maxViolations} allowed before auto-submit.` : '';
 }
 
 function setupProctoring() {
@@ -1088,6 +1219,7 @@ function setupProctoring() {
   if (!R.proctoring) return;
 
   setupCamera();
+  setupScreen();
   on(document, 'visibilitychange', () => { if (document.hidden) flag('tab_switch'); });
   on(window, 'blur', () => flag('window_blur'));
   if (document.fullscreenEnabled) {
@@ -1100,43 +1232,77 @@ function setupProctoring() {
   }
 }
 
-// Keeps the webcam on for the whole test. The first failure (e.g. after a
-// reload) just blocks the test; losing a working camera is a violation.
-function setupCamera() {
-  const overlay = $('#camOverlay');
-  const badge = $('#camBadge');
+// Keeps a source (camera or screen share) alive for the whole test. Failing to
+// get it at the start (e.g. after a reload) only blocks the test; losing a
+// working one is a violation.
+function watchSource({ overlayId, badgeId, live, start, error, labels, violation, gesture }) {
+  const overlay = $(`#${overlayId}`);
+  const badge = $(`#${badgeId}`);
   let wasLive = false;
-  const attach = async () => {
-    try {
-      const stream = await startCamera();
-      if (R.closed) return;
-      $('#camVideo').srcObject = stream;
-      stream.getVideoTracks().forEach((t) => t.addEventListener('ended', check));
-      overlay.hidden = true;
-      $('#camError').textContent = '';
-    } catch (err) {
-      if (R.closed) return;
-      $('#camError').textContent = cameraError(err);
-      overlay.hidden = false;
-    }
-    check();
-  };
   const check = () => {
     if (R.closed) return;
-    const live = cameraLive();
-    badge.classList.toggle('off', !live);
-    badge.lastChild.textContent = live ? 'Camera on' : 'Camera off';
-    if (live) { wasLive = true; return; }
+    const ok = live();
+    badge.classList.toggle('off', !ok);
+    badge.lastChild.textContent = ok ? labels[0] : labels[1];
+    if (ok) { wasLive = true; overlay.hidden = true; return; }
     overlay.hidden = false;
-    if (wasLive) { wasLive = false; flag('camera_off'); }
+    if (wasLive) { wasLive = false; flag(violation); }
   };
-  $('#camRetry').addEventListener('click', attach);
-  R.camTimer = setInterval(check, 2000);
-  attach();
+  const attach = (promise) => promise
+    .then((stream) => {
+      if (R.closed) return;
+      stream.getVideoTracks().forEach((t) => t.addEventListener('ended', check));
+      $('[data-error]', overlay).textContent = '';
+      check();
+      return stream;
+    })
+    .catch((err) => {
+      if (R.closed) return;
+      $('[data-error]', overlay).textContent = error(err);
+      check();
+    });
+  $('[data-retry]', overlay).addEventListener('click', () => {
+    R.picking = true; // the browser's picker steals focus; don't count that as leaving
+    const p = start();
+    gesture?.();
+    attach(p).finally(() => setTimeout(() => { R.picking = false; }, 1000));
+  });
+  const timer = setInterval(check, 2000);
+  R.listeners.push(() => clearInterval(timer));
+  return attach;
+}
+
+function setupCamera() {
+  const attach = watchSource({
+    overlayId: 'camOverlay',
+    badgeId: 'camBadge',
+    live: cameraLive,
+    start: () => startCamera().then((stream) => { $('#camVideo').srcObject = stream; return stream; }),
+    error: cameraError,
+    labels: ['Camera on', 'Camera off'],
+    violation: 'camera_off',
+  });
+  attach(startCamera().then((stream) => { $('#camVideo').srcObject = stream; return stream; }));
+}
+
+function setupScreen() {
+  const attach = watchSource({
+    overlayId: 'shareOverlay',
+    badgeId: 'shareBadge',
+    live: screenLive,
+    start: startScreenShare,
+    error: shareError,
+    labels: ['Screen shared', 'Screen not shared'],
+    violation: 'screen_share_stopped',
+    gesture: () => { if (document.fullscreenEnabled && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); },
+  });
+  // A share from the setup step carries over; after a reload the candidate must share again.
+  if (screenLive()) attach(Promise.resolve(screenShare.stream));
+  else attach(Promise.reject(Object.assign(new Error('not shared'), { name: 'NotStarted' })));
 }
 
 async function flag(type) {
-  if (R.closed || R.ending) return;
+  if (R.closed || R.ending || R.picking) return;
   const t = Date.now();
   if (t - R.lastFlag < 2500) return; // one tab switch fires blur + visibilitychange + fullscreenchange
   R.lastFlag = t;
@@ -1146,7 +1312,11 @@ async function flag(type) {
     renderViolations();
     if (r.submitted) return endRunner('Your test was submitted automatically after repeated proctoring violations.');
     const left = r.max ? r.max - r.violations : null;
-    const what = { fullscreen_exit: 'you left full screen', camera_off: 'your camera turned off' }[type] || 'you left the test window';
+    const what = {
+      fullscreen_exit: 'you left full screen',
+      camera_off: 'your camera turned off',
+      screen_share_stopped: 'screen sharing stopped',
+    }[type] || 'you left the test window';
     toast(`Warning: ${what}.${left != null ? ` ${left} more violation${left === 1 ? '' : 's'} will submit your test.` : ''}`, 'error');
   } catch (err) {
     if (err.status === 409) endRunner(err.message);
@@ -1156,28 +1326,23 @@ async function flag(type) {
 function confirmSubmit() {
   const rows = R.sections.map((sec) => {
     const st = R.questions.filter((q) => q.section === sec).map(qStatus);
-    return {
-      sec,
-      total: st.length,
-      answered: st.filter(isAnswered).length,
-      review: st.filter((s) => s.startsWith('review')).length,
-    };
+    return { sec, total: st.length, answered: st.filter(isAnswered).length, review: st.filter((s) => s.startsWith('review')).length };
   });
   const unanswered = rows.reduce((n, r) => n + r.total - r.answered, 0);
   const left = R.deadline - (Date.now() + R.offset);
   modal({
-    title: 'Submit test?',
+    title: 'End test?',
     body: `
-      <p>You have <b>${hms(left)}</b> left. Once submitted, you can't change your answers.${unanswered ? ` <b style="color:var(--bad)">${unanswered} question${unanswered === 1 ? ' is' : 's are'} unanswered.</b>` : ''}</p>
+      <p>You have <b>${hms(left)}</b> left. Once you end the test, you can't change your answers.${unanswered ? ` <b style="color:var(--bad)">${unanswered} question${unanswered === 1 ? ' is' : 's are'} unanswered.</b>` : ''}</p>
       <table class="table compact">
-        <thead><tr><th>Section</th><th class="num">Answered</th><th class="num">Not answered</th><th class="num">For review</th></tr></thead>
+        <thead><tr><th>Group</th><th class="num">Answered</th><th class="num">Not answered</th><th class="num">Marked for review</th></tr></thead>
         <tbody>${rows.map((r) => `<tr><td>${esc(r.sec)}</td><td class="num">${r.answered}</td><td class="num">${r.total - r.answered}</td><td class="num">${r.review}</td></tr>`).join('')}</tbody>
       </table>
       <p class="small muted">Coding answers are graded using the latest code in your selected language.</p>`,
     actions: [
-      { label: 'Keep working', cls: 'btn-ghost' },
+      { label: 'Continue test', cls: 'btn-ghost' },
       {
-        label: 'Submit test',
+        label: 'End Test',
         cls: 'btn-danger',
         onClick: async ({ close, btn }) => {
           btn.disabled = true;
@@ -1190,12 +1355,12 @@ function confirmSubmit() {
             if (err.status !== 409) {
               R.ending = false;
               btn.disabled = false;
-              btn.textContent = 'Submit test';
+              btn.textContent = 'End Test';
               return toast(err.message, 'error');
             }
           }
           close();
-          endRunner('Test submitted.');
+          endRunner();
         },
       },
     ],
@@ -1208,8 +1373,8 @@ function closeRunner() {
   clearInterval(R.timer);
   clearTimeout(R.saveTimer);
   R.listeners.forEach((off) => off());
-  clearInterval(R.camTimer);
   stopCamera();
+  stopScreenShare();
   disposeEditor();
   $$('.modal-backdrop').forEach((m) => m.remove());
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -1221,8 +1386,23 @@ function endRunner(message) {
   closeRunner();
   teardown = null;
   try { localStorage.removeItem(`ah:run:${id}`); } catch {}
-  toast(message, 'success');
-  go(`#/result/${id}`);
+  if (message) toast(message, 'success');
+  go(`#/submitted/${id}`);
+}
+
+function viewSubmitted(id) {
+  app.innerHTML = `
+    <div class="hp-page">
+      ${sessionTop()}
+      <main class="hp-thanks">
+        <h1>Thanks for attending the test.</h1>
+        <p>It is now safe to close or navigate away from the current window.</p>
+        <div class="hp-thanks-actions">
+          <a class="btn btn-primary" href="#/result/${id}">View result</a>
+          <a class="btn" href="#/dashboard">Back to my tests</a>
+        </div>
+      </main>
+    </div>`;
 }
 
 // --------------------------------------------------------------------- results
@@ -1649,7 +1829,7 @@ async function viewAdminResults(id) {
   });
 }
 
-const VIOLATION_LABEL = { tab_switch: 'Switched tab', window_blur: 'Left the test window', fullscreen_exit: 'Exited full screen', camera_off: 'Camera turned off or blocked' };
+const VIOLATION_LABEL = { tab_switch: 'Switched tab', window_blur: 'Left the test window', fullscreen_exit: 'Exited full screen', camera_off: 'Camera turned off or blocked', screen_share_stopped: 'Stopped sharing screen' };
 
 async function viewAdminAttempt(id) {
   const { attempt: a, user, test: t, questions } = await api(`/admin/attempts/${id}`);
