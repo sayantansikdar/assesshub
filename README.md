@@ -26,7 +26,7 @@ Other candidates register from the sign-in page. `CANDIDATE_NAME`, `CANDIDATE_EM
 - Server-side timer: it keeps running if the tab closes and the test is auto-submitted when time is up
 - Coding problems in a Monaco editor with Python, JavaScript, C++17 and Java. **Run code** checks the sample cases or custom input; **Submit code** scores against hidden test cases. Partial marks are proportional to the cases passed.
 - Answers and code autosave, and the test resumes after a reload
-- Proctoring: full-screen enforcement plus tab, window and full-screen-exit detection, with auto-submit after N violations. Copy and right-click are blocked outside the editor, and the candidate's email is watermarked across the test area.
+- Proctoring: a webcam check before the test and a live self-view during it (shown locally, never recorded or uploaded), full-screen enforcement, and camera-off, tab, window and full-screen-exit detection, with auto-submit after N violations. Copy and right-click are blocked outside the editor, and the candidate's email is watermarked across the test area.
 - Result report with score, section breakdown, and answer review with explanations
 
 **Admins**

@@ -327,7 +327,7 @@ async function viewInstructions(id) {
             <li>Multiple-choice questions carry the marks shown with each question.${t.negative_mark ? ` Each wrong answer deducts <b>${fmt(t.negative_mark)}</b> mark(s). Unanswered questions score zero.` : ' There is no negative marking.'}</li>
             ${hasCoding ? `<li>For coding questions, <b>Run code</b> checks your program against the sample cases. <b>Submit code</b> evaluates it against hidden test cases; you earn marks in proportion to the cases passed. Your latest code is graded when the test ends. Supported languages: ${esc(langs)}.</li>` : ''}
             <li>Your answers are saved automatically as you go.</li>
-            ${t.proctoring ? `<li>This test is <b>proctored</b>. It runs in full-screen mode. Leaving full screen, switching tabs or windows is recorded as a violation.${t.max_violations ? ` After <b>${t.max_violations}</b> violation(s) your test is submitted automatically.` : ''}</li>` : ''}
+            ${t.proctoring ? `<li>This test is <b>proctored</b>. It runs in full-screen mode with your <b>webcam on</b>. Stay visible on camera throughout. Turning the camera off, leaving full screen, or switching tabs or windows is recorded as a violation.${t.max_violations ? ` After <b>${t.max_violations}</b> violation(s) your test is submitted automatically.` : ''} The camera feed is shown only on your screen; it is not recorded or uploaded.</li>` : ''}
           </ol>
         </section>
         <section class="card card-pad" style="display:grid;gap:12px">
@@ -348,8 +348,14 @@ async function viewInstructions(id) {
           <dt>Questions</dt><dd>${t.question_count}</dd>
           <dt>Total marks</dt><dd>${fmt(t.total_marks)}</dd>
           <dt>Negative marking</dt><dd>${t.negative_mark ? `−${fmt(t.negative_mark)}` : 'None'}</dd>
-          <dt>Proctoring</dt><dd>${t.proctoring ? 'Full screen' : 'Off'}</dd>
+          <dt>Proctoring</dt><dd>${t.proctoring ? 'Webcam + full screen' : 'Off'}</dd>
         </dl>
+        ${t.proctoring ? `
+          <div class="cam-check">
+            <div class="cam-preview"><video id="camPreview" autoplay muted playsinline></video><span class="cam-placeholder" id="camPlaceholder">Camera is off</span></div>
+            <div class="cam-status" id="camStatus"><span class="dot"></span><span>Camera check required</span></div>
+            <button class="btn btn-block" id="camBtn" type="button">Turn on camera</button>
+          </div>` : ''}
         <label class="check"><input type="checkbox" id="agree"> <span>I have read the instructions and will not use unfair means.</span></label>
         <button class="btn btn-primary btn-lg btn-block" id="start" disabled>${resuming ? 'Resume test' : 'Start test'}</button>
         ${resuming ? '<p class="small muted">Your timer is already running.</p>' : ''}
@@ -358,9 +364,33 @@ async function viewInstructions(id) {
   bindShell();
 
   const start = $('#start');
-  $('#agree').addEventListener('change', (e) => { start.disabled = !e.target.checked; });
+  let starting = false;
+  const ready = () => { start.disabled = !$('#agree').checked || (t.proctoring && !cameraLive()); };
+  $('#agree').addEventListener('change', ready);
+  if (t.proctoring) {
+    teardown = () => { if (!starting) stopCamera(); };
+    const check = async () => {
+      const status = $('#camStatus');
+      try {
+        const stream = await startCamera();
+        $('#camPreview').srcObject = stream;
+        $('#camPlaceholder').hidden = true;
+        status.className = 'cam-status ok';
+        status.innerHTML = '<span class="dot"></span><span>Camera is working</span>';
+        $('#camBtn').hidden = true;
+      } catch (err) {
+        status.className = 'cam-status bad';
+        status.innerHTML = `<span class="dot"></span><span>${esc(cameraError(err))}</span>`;
+        $('#camBtn').textContent = 'Try again';
+      }
+      ready();
+    };
+    $('#camBtn').addEventListener('click', check);
+    if (await cameraPermitted()) check(); // already allowed: skip the extra click
+  }
   start.addEventListener('click', async () => {
     start.disabled = true;
+    starting = true;
     // Must be requested inside the click handler, before any await.
     if (t.proctoring && document.fullscreenEnabled) document.documentElement.requestFullscreen().catch(() => {});
     try {
@@ -368,10 +398,41 @@ async function viewInstructions(id) {
       go(r.status === 'in_progress' ? `#/attempt/${r.attemptId}` : `#/result/${r.attemptId}`);
     } catch (err) {
       toast(err.message, 'error');
-      start.disabled = false;
+      starting = false;
+      ready();
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     }
   });
+}
+
+// ---- webcam (shown locally only; nothing is recorded or uploaded)
+
+const cam = { stream: null };
+
+async function startCamera() {
+  if (cameraLive()) return cam.stream;
+  if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('unsupported'), { name: 'NotSupportedError' });
+  cam.stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 320 }, height: { ideal: 240 }, facingMode: 'user' }, audio: false });
+  return cam.stream;
+}
+
+function stopCamera() {
+  cam.stream?.getTracks().forEach((track) => track.stop());
+  cam.stream = null;
+}
+
+const cameraLive = () => Boolean(cam.stream?.getVideoTracks().some((t) => t.readyState === 'live' && t.enabled));
+
+async function cameraPermitted() {
+  try { return (await navigator.permissions.query({ name: 'camera' })).state === 'granted'; } catch { return false; }
+}
+
+function cameraError(err) {
+  if (err?.name === 'NotAllowedError') return "Camera access is blocked. Allow it in your browser's site settings, then try again.";
+  if (err?.name === 'NotFoundError' || err?.name === 'OverconstrainedError') return 'No camera found. Connect a webcam and try again.';
+  if (err?.name === 'NotReadableError') return 'Your camera is in use by another app. Close it and try again.';
+  if (err?.name === 'NotSupportedError') return 'This browser cannot use the camera here. Use a recent Chrome over HTTPS.';
+  return 'Could not start the camera. Try again.';
 }
 
 // --------------------------------------------------------------------- runner
@@ -512,8 +573,20 @@ async function viewRunner(id) {
       <nav class="section-tabs" id="sectionTabs"></nav>
       <div class="runbody">
         <main class="qpane" id="qpane"></main>
-        <aside class="palette" id="palette"></aside>
+        <aside class="palette" id="palette">
+          ${R.proctoring ? '<div class="cam-tile"><video id="camVideo" autoplay muted playsinline></video><span class="cam-badge" id="camBadge"><i></i>Camera on</span></div>' : ''}
+          <div id="paletteBody"></div>
+        </aside>
         <div class="watermark" aria-hidden="true"></div>
+      </div>
+    </div>
+    <div class="fs-overlay cam-overlay" id="camOverlay" hidden>
+      <div class="fs-card">
+        <div class="fs-icon">◉</div>
+        <h2>Camera required</h2>
+        <p class="muted">This test must be taken with your webcam on. Turn it back on to continue; the timer keeps running.</p>
+        <p class="small" id="camError" style="color:var(--bad)"></p>
+        <button class="btn btn-primary btn-lg" id="camRetry">Turn on camera</button>
       </div>
     </div>
     <div class="fs-overlay" id="fsOverlay" hidden>
@@ -591,7 +664,7 @@ function renderPalette() {
     return `<div class="pal-sec"><div class="pal-sec-title">${esc(sec)}</div><div class="pal-grid">${buttons}</div></div>`;
   }).join('');
 
-  $('#palette').innerHTML = `
+  $('#paletteBody').innerHTML = `
     <div class="pal-head">
       <span class="avatar">${esc(initials(state.me.name))}</span>
       <div style="min-width:0"><div class="uname">${esc(state.me.name)}</div><div class="small faint">${esc(state.me.email)}</div></div>
@@ -601,7 +674,7 @@ function renderPalette() {
     </div>
     ${groups}
     <div class="pal-foot"><button class="btn btn-block" data-submit>Submit test</button></div>`;
-  $('[data-submit]', $('#palette')).addEventListener('click', confirmSubmit);
+  $('[data-submit]', $('#paletteBody')).addEventListener('click', confirmSubmit);
 }
 
 function refreshNav() {
@@ -1014,6 +1087,7 @@ function setupProctoring() {
   on(document, 'copy', (e) => { if (!e.target.closest?.('.editor-host, textarea')) e.preventDefault(); });
   if (!R.proctoring) return;
 
+  setupCamera();
   on(document, 'visibilitychange', () => { if (document.hidden) flag('tab_switch'); });
   on(window, 'blur', () => flag('window_blur'));
   if (document.fullscreenEnabled) {
@@ -1024,6 +1098,41 @@ function setupProctoring() {
     });
     if (!document.fullscreenElement) $('#fsOverlay').hidden = false;
   }
+}
+
+// Keeps the webcam on for the whole test. The first failure (e.g. after a
+// reload) just blocks the test; losing a working camera is a violation.
+function setupCamera() {
+  const overlay = $('#camOverlay');
+  const badge = $('#camBadge');
+  let wasLive = false;
+  const attach = async () => {
+    try {
+      const stream = await startCamera();
+      if (R.closed) return;
+      $('#camVideo').srcObject = stream;
+      stream.getVideoTracks().forEach((t) => t.addEventListener('ended', check));
+      overlay.hidden = true;
+      $('#camError').textContent = '';
+    } catch (err) {
+      if (R.closed) return;
+      $('#camError').textContent = cameraError(err);
+      overlay.hidden = false;
+    }
+    check();
+  };
+  const check = () => {
+    if (R.closed) return;
+    const live = cameraLive();
+    badge.classList.toggle('off', !live);
+    badge.lastChild.textContent = live ? 'Camera on' : 'Camera off';
+    if (live) { wasLive = true; return; }
+    overlay.hidden = false;
+    if (wasLive) { wasLive = false; flag('camera_off'); }
+  };
+  $('#camRetry').addEventListener('click', attach);
+  R.camTimer = setInterval(check, 2000);
+  attach();
 }
 
 async function flag(type) {
@@ -1037,7 +1146,8 @@ async function flag(type) {
     renderViolations();
     if (r.submitted) return endRunner('Your test was submitted automatically after repeated proctoring violations.');
     const left = r.max ? r.max - r.violations : null;
-    toast(`Warning: ${type === 'fullscreen_exit' ? 'you left full screen' : 'you left the test window'}.${left != null ? ` ${left} more violation${left === 1 ? '' : 's'} will submit your test.` : ''}`, 'error');
+    const what = { fullscreen_exit: 'you left full screen', camera_off: 'your camera turned off' }[type] || 'you left the test window';
+    toast(`Warning: ${what}.${left != null ? ` ${left} more violation${left === 1 ? '' : 's'} will submit your test.` : ''}`, 'error');
   } catch (err) {
     if (err.status === 409) endRunner(err.message);
   }
@@ -1098,6 +1208,8 @@ function closeRunner() {
   clearInterval(R.timer);
   clearTimeout(R.saveTimer);
   R.listeners.forEach((off) => off());
+  clearInterval(R.camTimer);
+  stopCamera();
   disposeEditor();
   $$('.modal-backdrop').forEach((m) => m.remove());
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -1537,7 +1649,7 @@ async function viewAdminResults(id) {
   });
 }
 
-const VIOLATION_LABEL = { tab_switch: 'Switched tab', window_blur: 'Left the test window', fullscreen_exit: 'Exited full screen' };
+const VIOLATION_LABEL = { tab_switch: 'Switched tab', window_blur: 'Left the test window', fullscreen_exit: 'Exited full screen', camera_off: 'Camera turned off or blocked' };
 
 async function viewAdminAttempt(id) {
   const { attempt: a, user, test: t, questions } = await api(`/admin/attempts/${id}`);
