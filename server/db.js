@@ -71,6 +71,11 @@ CREATE TABLE IF NOT EXISTS attempts (
   UNIQUE (user_id, test_id)
 );
 
+CREATE TABLE IF NOT EXISTS seed_log (
+  key TEXT PRIMARY KEY,
+  at  INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_questions_test ON questions(test_id, position);
 CREATE INDEX IF NOT EXISTS idx_attempts_test ON attempts(test_id);
 `);

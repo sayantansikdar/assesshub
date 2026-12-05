@@ -1,5 +1,6 @@
 import { db, tx } from './db.js';
 import { hashPassword } from './auth.js';
+import { aiInternTest } from './questions/ai-intern.js';
 
 // Deterministic PRNG so hidden test cases are identical on every seed.
 function mulberry32(seed) {
@@ -273,33 +274,58 @@ function insertTest(test, questions) {
   questions.forEach((q, i) => insert.run(testId, q.section, q.kind, i + 1, q.marks, JSON.stringify(q.data)));
 }
 
-export function seedIfEmpty() {
-  const { n } = db.prepare('SELECT COUNT(*) AS n FROM users').get();
-  if (n > 0) return false;
-
-  const adminEmail = process.env.ADMIN_EMAIL || 'admin@assesshub.dev';
-  const adminPassword = process.env.ADMIN_PASSWORD || 'admin123';
-  const now = Date.now();
-
-  tx(() => {
-    const addUser = db.prepare('INSERT INTO users (name, email, college, password, role, created_at) VALUES (?, ?, ?, ?, ?, ?)');
-    addUser.run('Placement Admin', adminEmail, null, hashPassword(adminPassword), 'admin', now);
-    addUser.run('Demo Student', 'student@assesshub.dev', 'Demo Institute of Technology', hashPassword('student123'), 'student', now);
-
-    insertTest({
+const demoTests = () => [
+  aiInternTest,
+  {
+    key: 'campus-drive-2026',
+    test: {
       title: 'Campus Drive 2026 — Software Engineer',
       description: 'Round 1 of the campus hiring drive: aptitude (quantitative, logical, verbal) followed by two coding problems. ' +
         'Coding answers are auto-evaluated against hidden test cases.',
-      duration_min: 60, negative_mark: 0.25, max_violations: 3, created_at: now,
-    }, campusDriveQuestions());
+      duration_min: 60, negative_mark: 0.25, max_violations: 3,
+    },
+    questions: campusDriveQuestions(),
+  },
+  {
+    key: 'aptitude-sprint',
+    test: { title: 'Aptitude Sprint', description: 'A short 10-minute warm-up with six mixed aptitude questions.', duration_min: 10, negative_mark: 0.25, max_violations: 5 },
+    questions: sprintQuestions(),
+  },
+];
 
-    insertTest({
-      title: 'Aptitude Sprint',
-      description: 'A short 10-minute warm-up with six mixed aptitude questions.',
-      duration_min: 10, negative_mark: 0.25, max_violations: 5, created_at: now - 1,
-    }, sprintQuestions());
+// Adds demo tests this database hasn't seen yet. Each is recorded in seed_log,
+// so a test an admin deletes doesn't come back on restart.
+function seedDemoTests() {
+  const seen = (key) => db.prepare('SELECT 1 FROM seed_log WHERE key = ?').get(key);
+  const log = db.prepare('INSERT OR IGNORE INTO seed_log (key, at) VALUES (?, ?)');
+  const added = [];
+  tx(() => {
+    demoTests().forEach(({ key, test, questions }, i) => {
+      if (seen(key)) return;
+      // Databases created before seed_log existed already hold the original tests.
+      if (!db.prepare('SELECT 1 FROM tests WHERE title = ?').get(test.title)) {
+        insertTest({ ...test, created_at: Date.now() - i }, questions);
+        added.push(test.title);
+      }
+      log.run(key, Date.now());
+    });
   });
-  const shownPassword = process.env.ADMIN_PASSWORD ? '(ADMIN_PASSWORD)' : adminPassword;
-  console.log(`Seeded demo data. Admin: ${adminEmail} / ${shownPassword}  Student: student@assesshub.dev / student123`);
-  return true;
+  if (added.length) console.log(`Added demo tests: ${added.join(', ')}`);
+}
+
+export function seedIfEmpty() {
+  const { n } = db.prepare('SELECT COUNT(*) AS n FROM users').get();
+  if (n === 0) {
+    const adminEmail = process.env.ADMIN_EMAIL || 'admin@assesshub.dev';
+    const adminPassword = process.env.ADMIN_PASSWORD || 'admin123';
+    const now = Date.now();
+    tx(() => {
+      const addUser = db.prepare('INSERT INTO users (name, email, college, password, role, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+      addUser.run('Placement Admin', adminEmail, null, hashPassword(adminPassword), 'admin', now);
+      addUser.run('Demo Student', 'student@assesshub.dev', 'Demo Institute of Technology', hashPassword('student123'), 'student', now);
+    });
+    const shownPassword = process.env.ADMIN_PASSWORD ? '(ADMIN_PASSWORD)' : adminPassword;
+    console.log(`Seeded demo users. Admin: ${adminEmail} / ${shownPassword}  Student: student@assesshub.dev / student123`);
+  }
+  seedDemoTests();
 }

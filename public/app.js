@@ -19,11 +19,22 @@ function duration(ms) {
   const s = Math.floor((ms % 60000) / 1000);
   return m ? `${m}m ${s}s` : `${s}s`;
 }
-// Light formatting for statements: paragraphs, `code`, **bold**.
+// Light formatting for statements: paragraphs, `code`, **bold**, and
+// Markdown-style pipe tables (a block whose lines all start with "|").
 function rich(text) {
-  return esc(text).split(/\n{2,}/).map((b) =>
-    `<p>${b.replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br>')}</p>`,
-  ).join('');
+  const inline = (s) => s.replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  return esc(text).split(/\n{2,}/).map((block) => {
+    const lines = block.trim().split('\n');
+    if (lines.length > 1 && lines.every((l) => l.trim().startsWith('|'))) {
+      const rows = lines
+        .filter((l) => !/^\s*\|[\s:|-]+\|\s*$/.test(l)) // separator row
+        .map((l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => inline(c.trim())));
+      const [head, ...body] = rows;
+      return `<div class="table-wrap"><table class="q-table"><thead><tr>${head.map((c) => `<th>${c}</th>`).join('')}</tr></thead>`
+        + `<tbody>${body.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    }
+    return `<p>${inline(block).replace(/\n/g, '<br>')}</p>`;
+  }).join('');
 }
 const store = {
   get(key) { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } },
