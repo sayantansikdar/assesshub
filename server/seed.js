@@ -299,12 +299,13 @@ function seedDemoTests() {
   const seen = (key) => db.prepare('SELECT 1 FROM seed_log WHERE key = ?').get(key);
   const log = db.prepare('INSERT OR IGNORE INTO seed_log (key, at) VALUES (?, ?)');
   const added = [];
+  const base = Date.now(); // one timestamp, so list order follows demoTests() order
   tx(() => {
     demoTests().forEach(({ key, test, questions }, i) => {
       if (seen(key)) return;
       // Databases created before seed_log existed already hold the original tests.
       if (!db.prepare('SELECT 1 FROM tests WHERE title = ?').get(test.title)) {
-        insertTest({ ...test, created_at: Date.now() - i }, questions);
+        insertTest({ ...test, created_at: base - i }, questions);
         added.push(test.title);
       }
       log.run(key, Date.now());
