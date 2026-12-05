@@ -1,0 +1,20 @@
+# Render Blueprint for the API and code runner. The frontend is on GitHub Pages.
+# Free instances have an ephemeral disk: the SQLite database is re-seeded with
+# demo data whenever the service restarts or redeploys.
+services:
+  - type: web
+    name: assesshub
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      # Browser origins allowed to call the API.
+      - key: CORS_ORIGINS
+        value: https://sayantansikdar.github.io,http://localhost:3000
+      # Admin login is admin@assesshub.dev with this generated password
+      # (see the service's Environment tab on Render).
+      - key: ADMIN_PASSWORD
+        generateValue: true
